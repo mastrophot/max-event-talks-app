@@ -1,5 +1,6 @@
 from flask import Flask, render_template, jsonify, request
 import feedparser
+import os
 import requests
 from bs4 import BeautifulSoup
 import re
@@ -8,6 +9,28 @@ import urllib.parse
 app = Flask(__name__)
 
 FEED_URL = 'https://docs.cloud.google.com/feeds/bigquery-release-notes.xml'
+DISALLOWED_TAGS = {
+    'script', 'style', 'iframe', 'object', 'embed', 'svg', 'math',
+    'form', 'input', 'button', 'textarea', 'select', 'link', 'meta', 'base'
+}
+ALLOWED_ATTRS = {'href', 'title', 'class', 'code'}
+
+
+def sanitize_html_fragment(fragment_html):
+    frag = BeautifulSoup(fragment_html, 'html.parser')
+    for bad in frag.find_all(DISALLOWED_TAGS):
+        bad.decompose()
+    for tag in frag.find_all(True):
+        for attr in list(tag.attrs.keys()):
+            attr_low = attr.lower()
+            if attr_low.startswith('on') or attr_low not in ALLOWED_ATTRS:
+                del tag.attrs[attr]
+            elif attr_low == 'href':
+                raw_href = str(tag.attrs.get(attr, '')).strip()
+                parsed = urllib.parse.urlparse(raw_href)
+                if parsed.scheme and parsed.scheme.lower() not in ('http', 'https'):
+                    del tag.attrs[attr]
+    return str(frag)
 
 def parse_entry_content(html_content):
     soup = BeautifulSoup(html_content, 'html.parser')
@@ -23,7 +46,7 @@ def parse_entry_content(html_content):
             if current_html:
                 items.append({
                     'type': current_type,
-                    'html': "".join(current_html),
+                    'html': sanitize_html_fragment("".join(current_html)),
                     'text': re.sub(r'\s+', ' ', current_text).strip()
                 })
                 current_html = []
@@ -37,7 +60,7 @@ def parse_entry_content(html_content):
     if current_html:
         items.append({
             'type': current_type,
-            'html': "".join(current_html),
+            'html': sanitize_html_fragment("".join(current_html)),
             'text': re.sub(r'\s+', ' ', current_text).strip()
         })
         
@@ -87,11 +110,12 @@ def get_releases():
             'title': feed.feed.get('title', 'BigQuery Release Notes'),
             'releases': releases
         })
-    except Exception as e:
+    except Exception:
+        app.logger.exception("Failed to fetch or parse BigQuery release feed")
         return jsonify({
             'status': 'error',
-            'message': str(e)
-        }), 500
+            'message': 'Failed to load release feed'
+        }), 502
 
 @app.route('/api/generate-tweet', methods=['POST'])
 def generate_tweet():
@@ -151,4 +175,8 @@ def generate_tweet():
     })
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5001)
+    app.run(
+        host=os.environ.get('FLASK_HOST', '127.0.0.1'),
+        port=int(os.environ.get('PORT', '5001')),
+        debug=os.environ.get('FLASK_DEBUG') == '1'
+    )

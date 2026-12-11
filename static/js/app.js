@@ -270,6 +270,15 @@ function applyFiltersAndSearch() {
     }
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 // Helper to highlight search query in HTML content without breaking tags
 function highlightText(html, query) {
     if (!query) return html;
@@ -306,7 +315,7 @@ function renderTimeline() {
             
             card.innerHTML = `
                 <div class="card-header">
-                    <span class="badge type-${typeClass}">${item.type}</span>
+                    <span class="badge type-${typeClass}">${escapeHtml(item.type)}</span>
                 </div>
                 <div class="card-body">
                     ${finalHtml}
@@ -453,7 +462,11 @@ function showToast(message, type = 'info') {
     
     // Add checkmark or warning icon based on type
     const icon = type === 'error' ? '⚠️' : '✓';
-    toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+    const iconSpan = document.createElement('span');
+    iconSpan.textContent = icon;
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = String(message ?? '');
+    toast.append(iconSpan, document.createTextNode(' '), msgSpan);
     
     elements.toastContainer.appendChild(toast);
     
@@ -474,13 +487,21 @@ function exportToCSV() {
     // Prepare CSV rows
     let csvRows = ["Date,Type,Description,Link"];
     
+    const sanitizeCsvCell = (val) => {
+        let s = String(val ?? '');
+        if (/^[=+\-@\t\r]/.test(s)) {
+            s = "'" + s;
+        }
+        return s.replace(/"/g, '""');
+    };
+
     state.releases.forEach(release => {
-        const date = release.date.replace(/"/g, '""');
-        const link = release.link.replace(/"/g, '""');
+        const date = sanitizeCsvCell(release.date);
+        const link = sanitizeCsvCell(release.link);
         
         release.items.forEach(item => {
-            const type = item.type.replace(/"/g, '""');
-            const text = item.text.replace(/"/g, '""');
+            const type = sanitizeCsvCell(item.type);
+            const text = sanitizeCsvCell(item.text);
             csvRows.push(`"${date}","${type}","${text}","${link}"`);
         });
     });
